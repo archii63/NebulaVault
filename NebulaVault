@@ -1,0 +1,117 @@
+```python
+import os
+import json
+import hashlib
+from cryptography.fernet import Fernet
+
+VAULT_DIR = "vault"
+META_FILE = "metadata.json"
+KEY_FILE = "key.key"
+
+
+def generate_key():
+    key = Fernet.generate_key()
+    with open(KEY_FILE, "wb") as f:
+        f.write(key)
+    return key
+
+
+def load_key():
+    if not os.path.exists(KEY_FILE):
+        return generate_key()
+    return open(KEY_FILE, "rb").read()
+
+
+def init():
+    os.makedirs(VAULT_DIR, exist_ok=True)
+    if not os.path.exists(META_FILE):
+        with open(META_FILE, "w") as f:
+            json.dump({}, f)
+
+
+def encrypt_file(filepath, tags):
+    key = load_key()
+    fernet = Fernet(key)
+
+    with open(filepath, "rb") as f:
+        data = f.read()
+
+    encrypted = fernet.encrypt(data)
+
+    file_hash = hashlib.sha256(data).hexdigest()
+    vault_path = os.path.join(VAULT_DIR, file_hash)
+
+    with open(vault_path, "wb") as f:
+        f.write(encrypted)
+
+    with open(META_FILE, "r+") as f:
+        meta = json.load(f)
+        meta[file_hash] = {
+            "original_name": os.path.basename(filepath),
+            "tags": tags
+        }
+        f.seek(0)
+        json.dump(meta, f, indent=4)
+
+    print(f"Stored securely as {file_hash}")
+
+
+def search(tag):
+    with open(META_FILE, "r") as f:
+        meta = json.load(f)
+
+    results = []
+    for file_hash, info in meta.items():
+        if tag in info["tags"]:
+            results.append((file_hash, info["original_name"]))
+
+    return results
+
+
+def decrypt_file(file_hash, output_path):
+    key = load_key()
+    fernet = Fernet(key)
+
+    vault_path = os.path.join(VAULT_DIR, file_hash)
+
+    with open(vault_path, "rb") as f:
+        encrypted = f.read()
+
+    decrypted = fernet.decrypt(encrypted)
+
+    with open(output_path, "wb") as f:
+        f.write(decrypted)
+
+    print("File restored!")
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="NebulaVault CLI")
+    subparsers = parser.add_subparsers(dest="command")
+
+    add_parser = subparsers.add_parser("add")
+    add_parser.add_argument("file")
+    add_parser.add_argument("--tags", nargs="+", default=[])
+
+    search_parser = subparsers.add_parser("search")
+    search_parser.add_argument("tag")
+
+    get_parser = subparsers.add_parser("get")
+    get_parser.add_argument("hash")
+    get_parser.add_argument("output")
+
+    args = parser.parse_args()
+
+    init()
+
+    if args.command == "add":
+        encrypt_file(args.file, args.tags)
+    elif args.command == "search":
+        results = search(args.tag)
+        for r in results:
+            print(r)
+    elif args.command == "get":
+        decrypt_file(args.hash, args.output)
+```
